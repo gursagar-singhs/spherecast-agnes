@@ -24,3 +24,4 @@ nodes:
   - id: write-proposal
     agent_class: ReactiveAgent
     depends_on: [format-rfqs, bom-impact]
+    when: has_alternatives

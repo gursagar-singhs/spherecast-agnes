@@ -19,3 +19,4 @@ nodes:
   - id: write-proposal
     agent_class: ProposalWriter
     depends_on: [gate-qualify, web-research]
+    when: has_research_results

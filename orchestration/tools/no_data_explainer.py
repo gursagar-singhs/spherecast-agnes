@@ -21,25 +21,48 @@ import sqlite3
 from typing import Any
 
 from orchestration.api.agnes_context import AgnesContext
+from orchestration.tools._ingredient_resolver import resolve
 
 
-def _check(ctx: AgnesContext, ingredient_name: str) -> dict[str, Any]:
-    """Inspect DB to tell the user *why* we came up empty, not just *that* we did."""
+def _check(ctx: AgnesContext, ingredient_name: str, upstream_cid: int | None) -> dict[str, Any]:
+    """Inspect DB to tell the user *why* we came up empty, not just *that* we did.
+
+    Prefers the canonical_id that an upstream node (find-substitutes /
+    find-alternatives / bom-impact) already resolved via the shared fuzzy
+    resolver. Only falls back to its own resolve() pass when nothing upstream
+    provided one, so we never tell the user "we don't recognize X" when the
+    pipeline clearly did.
+    """
     conn = sqlite3.connect(str(ctx.enriched_db_path))
     conn.row_factory = sqlite3.Row
 
-    canonical_row = conn.execute(
-        "SELECT Id FROM Ingredient_Canonical WHERE LOWER(Name) = LOWER(?) LIMIT 1",
-        (ingredient_name,),
-    ).fetchone()
+    resolved_name: str | None = None
+    match_method: str | None = None
+
+    if upstream_cid:
+        cid = upstream_cid
+        row = conn.execute(
+            "SELECT Name FROM Ingredient_Canonical WHERE Id = ?", (cid,)
+        ).fetchone()
+        resolved_name = row["Name"] if row else None
+        match_method = "upstream"
+    else:
+        resolution = resolve(ingredient_name, ctx.enriched_db_path)
+        if not resolution["resolution_failed"]:
+            cid = resolution["canonical_id"]
+            resolved_name = resolution["canonical_name"]
+            match_method = resolution["match_method"]
+        else:
+            cid = None
 
     info: dict[str, Any] = {
-        "ingredient_in_canonical": bool(canonical_row),
-        "canonical_id": canonical_row["Id"] if canonical_row else None,
+        "ingredient_in_canonical": cid is not None,
+        "canonical_id": cid,
+        "canonical_name": resolved_name,
+        "match_method": match_method,
     }
 
-    if canonical_row:
-        cid = canonical_row["Id"]
+    if cid:
         info["supplier_commercial_rows"] = conn.execute(
             "SELECT COUNT(*) FROM Supplier_Commercial WHERE CanonicalIngredientId = ?",
             (cid,),
@@ -87,7 +110,14 @@ def run(ctx: AgnesContext) -> dict:
             "by name — e.g. 'Find substitutes for magnesium stearate'."
         )
     else:
-        db_info = _check(ctx, ingredient_name)
+        # Prefer a canonical_id resolved upstream (via the fuzzy resolver) so we
+        # never contradict the upstream node's recognition.
+        upstream_cid = (
+            subs.get("canonical_id")
+            or alts.get("canonical_id")
+            or ctx.get("bom-impact", {}).get("canonical_id")
+        )
+        db_info = _check(ctx, ingredient_name, upstream_cid)
         if not db_info["ingredient_in_canonical"]:
             reason = "ingredient_not_in_canonical"
             summary = (
@@ -102,8 +132,13 @@ def run(ctx: AgnesContext) -> dict:
             sup = db_info.get("supplier_commercial_rows", 0)
             substr = db_info.get("substitution_rows", 0)
             boms = db_info.get("bom_rows", 0)
+            canonical_name = db_info.get("canonical_name") or ingredient_name
+            match_note = ""
+            if db_info.get("match_method") in ("synonym", "synonym+fuzzy", "fuzzy"):
+                match_note = f" (resolved from '{ingredient_name}')"
             summary = (
-                f"Agnes recognizes **{ingredient_name}** (canonical_id={db_info['canonical_id']}) "
+                f"Agnes recognized **{ingredient_name}** as canonical "
+                f"**{canonical_name}**{match_note} (canonical_id={db_info['canonical_id']}) "
                 f"but the dataset does not contain the information this pipeline needs. "
                 f"Coverage for this ingredient: "
                 f"{sup} supplier-commercial rows, "

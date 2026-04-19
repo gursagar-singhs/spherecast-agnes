@@ -1,34 +1,46 @@
 """
 Deterministic tool: given a canonical ingredient, return all affected finished-good
 products and their companies. Used for change-impact analysis before a supplier swap.
+
+Accepts canonical_id from an upstream node (find-alternatives / scan-opportunities /
+find-substitutes) or resolves ingredient_name via the shared resolver.
 """
 import sqlite3
 
 from orchestration.api.agnes_context import AgnesContext
+from orchestration.tools._ingredient_resolver import resolve
 
 
 def run(ctx: AgnesContext) -> dict:
-    # Accept canonical_id from a prior node OR from trigger_payload
+    # 1. Prefer a canonical_id already resolved by an upstream node.
     canonical_id = (
         ctx.get("find-alternatives", {}).get("canonical_id")
         or ctx.get("scan-opportunities", {}).get("canonical_id")
+        or ctx.get("find-substitutes", {}).get("canonical_id")
         or ctx.trigger_payload.get("canonical_id")
     )
     ingredient_name = ctx.trigger_payload.get("ingredient_name", "")
+    resolution: dict | None = None
 
+    # 2. If no upstream canonical_id, fall back to resolving by name.
     if not canonical_id and ingredient_name:
-        conn = sqlite3.connect(str(ctx.enriched_db_path))
-        conn.row_factory = sqlite3.Row
-        row = conn.execute(
-            "SELECT Id FROM Ingredient_Canonical WHERE LOWER(Name) = LOWER(?) LIMIT 1",
-            (ingredient_name,),
-        ).fetchone()
-        conn.close()
-        if row:
-            canonical_id = row["Id"]
+        resolution = resolve(ingredient_name, ctx.enriched_db_path)
+        if not resolution["resolution_failed"]:
+            canonical_id = resolution["canonical_id"]
 
     if not canonical_id:
-        return {"affected_products": [], "affected_companies": [], "error": "no canonical_id resolved"}
+        return {
+            "affected_products": [],
+            "affected_companies": [],
+            "product_count": 0,
+            "company_count": 0,
+            "canonical_id": None,
+            "resolution": resolution,
+            "error": (
+                f"Could not resolve ingredient {ingredient_name!r} to a canonical row "
+                "and no upstream canonical_id was available."
+            ),
+        }
 
     conn = sqlite3.connect(str(ctx.enriched_db_path))
     conn.row_factory = sqlite3.Row
@@ -63,4 +75,5 @@ def run(ctx: AgnesContext) -> dict:
         "product_count": len(affected_products),
         "company_count": len(affected_companies),
         "canonical_id": canonical_id,
+        "resolution": resolution,
     }

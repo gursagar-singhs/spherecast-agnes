@@ -1,10 +1,12 @@
 """
 Deterministic tool: walk Ingredient_Substitution graph for a given canonical ingredient.
 Returns scored substitution candidates (identical > equivalent > partial).
+Uses the shared ingredient resolver so common-name variants resolve correctly.
 """
 import sqlite3
 
 from orchestration.api.agnes_context import AgnesContext
+from orchestration.tools._ingredient_resolver import resolve
 
 _MIN_SCORE = 0.5
 
@@ -13,19 +15,25 @@ def run(ctx: AgnesContext) -> dict:
     payload = ctx.trigger_payload
     ingredient_name: str = payload.get("ingredient_name", "")
 
+    resolution = resolve(ingredient_name, ctx.enriched_db_path)
+
+    if resolution["resolution_failed"]:
+        return {
+            "substitutes": [],
+            "count": 0,
+            "ingredient_name": ingredient_name,
+            "canonical_id": None,
+            "resolution": resolution,
+            "error": (
+                f"Could not resolve ingredient {ingredient_name!r} to a canonical row."
+            ),
+        }
+
+    canonical_id = resolution["canonical_id"]
+    canonical_name = resolution["canonical_name"]
+
     conn = sqlite3.connect(str(ctx.enriched_db_path))
     conn.row_factory = sqlite3.Row
-
-    row = conn.execute(
-        "SELECT Id FROM Ingredient_Canonical WHERE LOWER(Name) = LOWER(?) LIMIT 1",
-        (ingredient_name,),
-    ).fetchone()
-
-    if not row:
-        conn.close()
-        return {"substitutes": [], "ingredient_name": ingredient_name}
-
-    canonical_id = row["Id"]
 
     rows = conn.execute(
         """
@@ -56,5 +64,7 @@ def run(ctx: AgnesContext) -> dict:
         "substitutes": [dict(r) for r in rows],
         "ingredient_name": ingredient_name,
         "canonical_id": canonical_id,
+        "canonical_name": canonical_name,
         "count": len(rows),
+        "resolution": resolution,
     }
