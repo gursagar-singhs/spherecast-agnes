@@ -1,0 +1,33 @@
+name: supplier_fallout
+trigger: chat
+# US-01: A supplier can no longer deliver. Find ranked alternatives, verify legal
+# entity via GLEIF, gate on compliance, assess BOM impact, draft RFQs, and
+# produce a reactive narrative.
+nodes:
+  - id: find-alternatives
+    tool_class: SupplierAlternativesTool
+    depends_on: []
+
+  - id: verify-entity
+    tool_class: EntityVerifyTool
+    depends_on: [find-alternatives]
+    when: has_alternatives
+
+  - id: gate-compliance
+    tool_class: ComplianceReasonerTool
+    depends_on: [find-alternatives, verify-entity]
+    when: has_alternatives
+
+  - id: bom-impact
+    tool_class: BomImpactTool
+    depends_on: [find-alternatives]
+
+  - id: format-rfqs
+    tool_class: RfqFormatterTool
+    depends_on: [gate-compliance, bom-impact]
+    when: compliance_reasoner_feasible
+
+  - id: write-proposal
+    agent_class: ReactiveAgent
+    depends_on: [format-rfqs, bom-impact, verify-entity]
+    when: has_alternatives
