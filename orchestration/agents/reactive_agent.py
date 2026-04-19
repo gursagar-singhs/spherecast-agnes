@@ -19,11 +19,15 @@ You receive structured supply chain data and must produce a concise, actionable 
 Your response must include:
 1. A brief situation summary (1-2 sentences)
 2. Ranked alternative suppliers with key metrics (price, MOQ, lead time, purity)
-3. A recommended immediate action
-4. Any risk flags
+3. Entity verification status — for each supplier you recommend, cite whether
+   the legal entity was verified via GLEIF (vetted_source="gleif") and include
+   the LEI when available. Flag any supplier that returned no GLEIF match as
+   "entity unverified — confirm before onboarding".
+4. A recommended immediate action
+5. Any risk flags
 
 Be factual, cite specific numbers. Note: pricing marked retail_proxy is indicative only.
-Keep your response under 200 words.""",
+Keep your response under 250 words.""",
 )
 
 
@@ -34,7 +38,8 @@ async def run(ctx: AgnesContext) -> dict:
     payload = json.dumps({
         "trigger": ctx.trigger_payload,
         "alternatives": ctx.get("find-alternatives", {}),
-        "compliance_gate": ctx.get("gate-qualify", {}),
+        "entity_verification": ctx.get("verify-entity", {}),
+        "compliance_gate": ctx.get("gate-compliance", {}) or ctx.get("gate-qualify", {}),
         "bom_impact": ctx.get("bom-impact", {}),
         "rfqs": ctx.get("format-rfqs", {}),
     }, indent=2)

@@ -25,6 +25,7 @@ _TOOL_REGISTRY: dict[str, str] = {
     "RegulatoryDriftTool":        "orchestration.tools.regulatory_drift_tool:run",
     "NoDataExplainerTool":        "orchestration.tools.no_data_explainer:run",
     "NoOpportunityExplainerTool": "orchestration.tools.no_opportunity_explainer:run",
+    "EntityVerifyTool":           "orchestration.tools.entity_verify:run",
 }
 
 
